@@ -1,0 +1,388 @@
+// ============================================
+// ENUMS
+// ============================================
+
+Enum workspace_role {
+  owner
+  admin
+  member
+}
+
+Enum member_status {
+  active
+  invited
+  suspended
+}
+
+Enum task_status {
+  todo
+  in_progress
+  done
+  cancelled
+  needs_review
+  archived
+  snoozed
+}
+
+Enum task_priority {
+  low
+  medium
+  high
+  urgent
+}
+
+// ============================================
+// TABLES
+// ============================================
+
+Table users {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  email varchar [not null, unique]
+  full_name varchar
+  is_active boolean [default: true]
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`, note: 'Auto-updated on change']
+  
+  Note: 'Core user table. Stores user authentication and profile information.'
+}
+
+Table workspaces {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  name varchar [not null]
+  created_by uuid [not null, ref: > users.id]
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`, note: 'Auto-updated on change']
+  
+  Note: 'Multi-tenant workspace. Each workspace is isolated from others. Currently, workspaces are automatically created during user signup (one workspace per user). Workspace CRUD operations are disabled.'
+}
+
+Table workspace_members {
+  workspace_id uuid [pk, ref: > workspaces.id]
+  user_id uuid [pk, ref: > users.id]
+  role workspace_role [not null, default: 'member']
+  status member_status [not null, default: 'active']
+  joined_at timestamp [default: `now()`]
+  
+  Note: 'Junction table linking users to workspaces with role and status.'
+}
+
+Table tasks {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  folder_id uuid [ref: > folders.id, note: 'Folder this task belongs to']
+  parent_task_id uuid [ref: > tasks.id, note: 'Parent task for sub-tasks/checklist items']
+  title varchar [not null]
+  description text
+  status task_status [not null, default: 'todo']
+  priority task_priority [not null, default: 'medium']
+  due_at timestamp
+  completed_at timestamp
+  snooze_until timestamp [note: 'When to automatically change SNOOZED status back to TODO']
+  assigned_to_user_id uuid [ref: > users.id]
+  contact_id uuid [ref: > contacts.id, note: 'Link task to a contact']
+  created_by uuid [not null, ref: > users.id]
+  position float [note: 'For drag-and-drop ordering']
+  deleted_at timestamp [note: 'Soft delete timestamp']
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`, note: 'Auto-updated on change']
+  
+  Note: 'Task management with workspace isolation, folders, sub-tasks, priorities, snooze, soft delete, and position ordering. Supports self-referential relationships for sub-tasks (checklist items).'
+}
+
+Table folders {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  name varchar [not null, note: 'Folder name (e.g., Personal, Work, Leads)']
+  color varchar [note: 'Folder color (hex code, e.g., #FF5733)']
+  icon varchar [note: 'Folder icon identifier']
+  created_by uuid [not null, ref: > users.id]
+  deleted_at timestamp [note: 'Soft delete timestamp']
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`, note: 'Auto-updated on change']
+  
+  Note: 'Task folders/lists for organizing tasks (e.g., Personal, Work, Leads). Supports color and icon customization.'
+}
+
+Table contacts {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  workspace_id uuid [not null, ref: > workspaces.id]
+  name varchar [not null]
+  email varchar
+  phone varchar
+  company varchar
+  created_by uuid [not null, ref: > users.id]
+  deleted_at timestamp [note: 'Soft delete timestamp']
+  created_at timestamp [default: `now()`]
+  updated_at timestamp [default: `now()`, note: 'Auto-updated on change']
+  
+  Note: 'Contacts/Leads table. Links to tasks via contact_id for activity tracking.'
+}
+
+Table reminders {
+  id uuid [pk, default: `uuid_generate_v4()`]
+  task_id uuid [not null, ref: > tasks.id]
+  reminder_at timestamp [not null, note: 'When to trigger the reminder']
+  notified boolean [default: false, note: 'Whether the reminder has been sent/notified']
+  created_by uuid [not null, ref: > users.id]
+  deleted_at timestamp [note: 'Soft delete timestamp']
+  created_at timestamp [default: `now()`]
+  
+  Note: 'Reminders for tasks. Supports scheduling notifications at specific timestamps. Background scheduler checks for upcoming reminders.'
+}
+
+// ============================================
+// RELATIONSHIPS SUMMARY
+// ============================================
+
+// Users Relationships:
+// - users.id -> workspaces.created_by (one user creates one workspace during signup - currently)
+// - users.id -> workspace_members.user_id (many-to-many with workspaces - supports future multi-workspace)
+// - users.id -> tasks.created_by (one user can create many tasks)
+// - users.id -> tasks.assigned_to_user_id (one user can be assigned many tasks)
+// - users.id -> contacts.created_by (one user can create many contacts)
+// - users.id -> folders.created_by (one user can create many folders)
+// - users.id -> reminders.created_by (one user can create many reminders)
+
+// Workspaces Relationships:
+// - workspaces.id -> workspace_members.workspace_id (one workspace has many members)
+// - workspaces.id -> tasks.workspace_id (one workspace has many tasks)
+// - workspaces.id -> contacts.workspace_id (one workspace has many contacts)
+// - workspaces.id -> folders.workspace_id (one workspace has many folders)
+// NOTE: Currently, one workspace is automatically created per user during signup.
+// Multi-workspace support (one user, many workspaces) will be enabled in a future release.
+
+// Tasks Relationships:
+// - tasks.contact_id -> contacts.id (one task can be linked to one contact)
+// - tasks.workspace_id -> workspaces.id (one task belongs to one workspace)
+// - tasks.folder_id -> folders.id (one task belongs to one folder)
+// - tasks.parent_task_id -> tasks.id (self-referential: one task can have many sub-tasks/checklist items)
+// - tasks.created_by -> users.id (one task created by one user)
+// - tasks.assigned_to_user_id -> users.id (one task assigned to one user)
+
+// Folders Relationships:
+// - folders.workspace_id -> workspaces.id (one folder belongs to one workspace)
+// - folders.created_by -> users.id (one folder created by one user)
+// - folders.id -> tasks.folder_id (one folder can have many tasks)
+
+// Contacts Relationships:
+// - contacts.workspace_id -> workspaces.id (one contact belongs to one workspace)
+// - contacts.created_by -> users.id (one contact created by one user)
+// - contacts.id -> tasks.contact_id (one contact can have many tasks)
+
+// Reminders Relationships:
+// - reminders.task_id -> tasks.id (one reminder belongs to one task)
+// - reminders.created_by -> users.id (one reminder created by one user)
+// - tasks.id -> reminders.task_id (one task can have many reminders)
+
+// ============================================
+// INDEXES (Performance Optimization)
+// ============================================
+
+// WHY INDEXES?
+// Indexes are data structures that speed up queries by allowing the database to find rows
+// without scanning the entire table. Think of it like a book index - instead of reading
+// every page to find "PostgreSQL", you jump directly to page 245.
+
+// ARE INDEXES EXPENSIVE?
+// Yes, but the benefits usually outweigh the costs:
+//
+// COSTS:
+// - Storage: Each index uses additional disk space (typically 10-30% of table size)
+// - Write Performance: INSERT/UPDATE/DELETE operations are slightly slower because
+//   the database must update both the table AND the index
+// - Maintenance: Indexes need to be maintained as data changes
+//
+// BENEFITS:
+// - Query Speed: Can make queries 10x to 1000x faster
+// - Reduced CPU: Less work for the database to find data
+// - Better User Experience: Faster API responses
+//
+// RULE OF THUMB:
+// - Index columns used in WHERE clauses (filtering)
+// - Index columns used in JOIN conditions
+// - Index columns used for sorting (ORDER BY)
+// - DON'T over-index: Too many indexes slow down writes
+// - Start with critical indexes, add more based on query performance analysis
+
+// ============================================
+// AUTOMATIC INDEXES (Created by Database)
+// ============================================
+
+// These are automatically created by PostgreSQL:
+// - Primary Keys: users.id, workspaces.id, tasks.id, contacts.id, folders.id, reminders.id (always indexed)
+// - Unique Constraints: users.email (unique constraint creates index automatically)
+
+// IMPORTANT: PostgreSQL does NOT auto-index foreign keys!
+// Foreign keys like tasks.workspace_id, tasks.folder_id, etc. must be explicitly indexed
+// if you query by them (which we do in almost every query).
+
+// ============================================
+// RECOMMENDED INDEXES (Optimized for Query Patterns)
+// ============================================
+
+// CRITICAL INDEXES - MVP-Safe (Lean & Fast):
+// Use composite partial indexes that match actual query patterns, not individual columns.
+// This reduces write overhead while maximizing query performance.
+
+// Tasks Table - CRITICAL INDEXES:
+// 1. Tasks in folder (folder filtering) - ALSO serves workspace-only queries
+//    CREATE INDEX idx_tasks_folder_active ON tasks(workspace_id, folder_id) WHERE deleted_at IS NULL
+//    Query: SELECT * FROM tasks WHERE workspace_id = ? AND folder_id = ? AND deleted_at IS NULL
+//    Query: SELECT * FROM tasks WHERE workspace_id = ? AND deleted_at IS NULL (uses left-most prefix)
+//    Impact: Makes folder-based task filtering fast, AND serves workspace-only queries efficiently
+//    Note: B-tree left-most prefix rule allows (workspace_id, folder_id) to serve workspace_id-only queries
+//
+// 3. Subtasks for parent task
+//    CREATE INDEX idx_tasks_subtasks ON tasks(parent_task_id) WHERE deleted_at IS NULL AND parent_task_id IS NOT NULL
+//    Query: SELECT * FROM tasks WHERE parent_task_id = ? AND deleted_at IS NULL
+//    Impact: Makes sub-task/checklist retrieval fast
+
+// Contacts Table - CRITICAL INDEXES:
+// 1. Active contacts per workspace
+//    CREATE INDEX idx_contacts_workspace_active ON contacts(workspace_id) WHERE deleted_at IS NULL
+//    Query: SELECT * FROM contacts WHERE workspace_id = ? AND deleted_at IS NULL
+//    Impact: Used in EVERY contact query - without this, scans ALL contacts (slow!)
+
+// Folders Table - CRITICAL INDEXES:
+// 1. Active folders per workspace
+//    CREATE INDEX idx_folders_workspace_active ON folders(workspace_id) WHERE deleted_at IS NULL
+//    Query: SELECT * FROM folders WHERE workspace_id = ? AND deleted_at IS NULL
+//    Impact: Used in EVERY folder query - without this, scans ALL folders (slow!)
+//
+// 2. Unique folder names per workspace (prevents duplicates)
+//    CREATE UNIQUE INDEX idx_folders_workspace_name_unique ON folders(workspace_id, name) WHERE deleted_at IS NULL
+//    Query: Enforces uniqueness constraint
+//    Impact: Prevents duplicate folder names within a workspace
+
+// Reminders Table - CRITICAL INDEXES:
+// 1. Upcoming reminders (not notified) - Matches exact scheduler query pattern
+//    CREATE INDEX idx_reminders_upcoming ON reminders(reminder_at) WHERE deleted_at IS NULL AND notified = false
+//    Query: SELECT * FROM reminders WHERE notified = false AND deleted_at IS NULL AND reminder_at <= now() ORDER BY reminder_at
+//    Impact: Critical for reminder notification system performance
+//    Note: Index matches scheduler query pattern exactly for optimal performance
+//
+// 2. Reminders for task
+//    CREATE INDEX idx_reminders_task ON reminders(task_id) WHERE deleted_at IS NULL
+//    Query: SELECT * FROM reminders WHERE task_id = ? AND deleted_at IS NULL
+//    Impact: Makes reminder retrieval for a task fast
+
+// Workspace Members - CRITICAL INDEXES:
+// 1. User's workspaces (for login/workspace lookup)
+//    CREATE INDEX idx_workspace_members_user_id ON workspace_members(user_id)
+//    Query: SELECT workspace_id FROM workspace_members WHERE user_id = ?
+//    Impact: Used during login to find user's workspace
+//
+// 2. Workspace members (composite primary key already indexed)
+//    Query: SELECT * FROM workspace_members WHERE workspace_id = ?
+//    Impact: Used for member management (already indexed via primary key)
+
+// ============================================
+// OPTIONAL INDEXES (Add Based on Actual Usage)
+// ============================================
+
+// These should be added ONLY if you notice slow queries in production:
+
+// Tasks Table - OPTIONAL (Add if needed):
+// - assigned_to_user_id: Only if you frequently filter by assigned user
+//   Query: SELECT * FROM tasks WHERE workspace_id = ? AND assigned_to_user_id = ?
+//   Decision: Add if "My Tasks" view is slow
+//
+// - status: Only if you frequently filter by status
+//   Query: SELECT * FROM tasks WHERE workspace_id = ? AND status = 'done'
+//   Decision: Add if status filtering is slow
+//
+// - due_at: Only if "My Day" queries are slow
+//   Query: SELECT * FROM tasks WHERE workspace_id = ? AND due_at BETWEEN ? AND ?
+//   Decision: Add if date range queries are slow
+//
+// - position: Only if you have many tasks and sorting is slow
+//   Query: SELECT * FROM tasks WHERE workspace_id = ? ORDER BY position
+//   Decision: Add if drag-and-drop ordering is slow
+
+// Contacts Table - OPTIONAL:
+// - email: Only if you frequently search contacts by email
+//   Query: SELECT * FROM contacts WHERE workspace_id = ? AND email = ?
+//   Decision: Add if contact lookup by email is slow
+
+// Users Table:
+// - email: Already has unique constraint (automatic index)
+//   No additional indexes needed unless you add new query patterns
+
+// ============================================
+// INDEX CREATION STRATEGY (Optimized)
+// ============================================
+
+// PHASE 1 (MVP-Safe - Start Here):
+// Use composite partial indexes that match actual query patterns:
+//
+// Tasks:
+// 1. idx_tasks_folder_active (workspace_id, folder_id) WHERE deleted_at IS NULL
+//    - Serves both folder-filtered queries AND workspace-only queries (left-most prefix rule)
+// 2. idx_tasks_subtasks (parent_task_id) WHERE deleted_at IS NULL
+//
+// Contacts:
+// 4. idx_contacts_workspace_active (workspace_id) WHERE deleted_at IS NULL
+//
+// Folders:
+// 5. idx_folders_workspace_active (workspace_id) WHERE deleted_at IS NULL
+// 6. idx_folders_workspace_name_unique (workspace_id, name) WHERE deleted_at IS NULL (unique)
+//
+// Reminders:
+// 7. idx_reminders_upcoming (reminder_at) WHERE deleted_at IS NULL AND notified = false
+// 8. idx_reminders_task (task_id) WHERE deleted_at IS NULL
+//
+// Workspace Members:
+// 9. idx_workspace_members_user_id (user_id)
+
+// PHASE 2 (Add Only If Performance Monitoring Shows Need):
+// These should be added ONLY if you notice slow queries in production:
+//
+// Tasks - Optional (composite indexes):
+// - idx_tasks_my_tasks (workspace_id, assigned_to_user_id) WHERE deleted_at IS NULL
+//   (Add if "My Tasks" view is slow)
+//
+// - idx_tasks_due_soon (workspace_id, due_at) WHERE deleted_at IS NULL
+//   (Add if "Today/Upcoming" queries are slow)
+//
+// - idx_tasks_status (workspace_id, status) WHERE deleted_at IS NULL
+//   (Add if heavy status filtering is slow)
+//
+// - idx_tasks_snooze (status, snooze_until) WHERE deleted_at IS NULL AND status = 'snoozed'
+//   (Add if snooze expiration queries are slow)
+//
+// Contacts - Optional:
+// - idx_contacts_email (workspace_id, email) WHERE deleted_at IS NULL
+//   (Add if exact email lookup is frequent)
+
+// ============================================
+// PARTIAL INDEXES (Best Practice for Multi-Tenant)
+// ============================================
+
+// KEY INSIGHT: Indexing deleted_at alone is usually the wrong approach!
+// Your real query is almost always: "active records in this workspace"
+//
+// Better approach: Composite partial indexes on tenant key + filters
+//
+// Instead of: idx_tasks_deleted_at ON tasks(deleted_at) WHERE deleted_at IS NULL
+// Better: idx_tasks_folder_active ON tasks(workspace_id, folder_id) WHERE deleted_at IS NULL
+//
+// This matches the actual query pattern: "active tasks in this workspace" (or folder)
+// The composite index (workspace_id, folder_id) can efficiently serve workspace-only queries
+// due to B-tree left-most prefix rule, eliminating the need for a separate workspace_id index.
+// Same principle applies to contacts and folders.
+//
+// Benefits:
+// - Matches actual query patterns (workspace_id + deleted_at filter)
+// - Smaller index size (only indexes non-deleted rows)
+// - Faster queries (optimized for common access patterns)
+// - Better performance for multi-tenant filtering
+
+// ============================================
+// MONITORING INDEX USAGE
+// ============================================
+
+// In PostgreSQL, check if indexes are being used:
+// SELECT * FROM pg_stat_user_indexes WHERE schemaname = 'public';
+//
+// If an index is never used (idx_scan = 0), consider dropping it to improve write performance.
+

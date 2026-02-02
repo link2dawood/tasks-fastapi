@@ -1,0 +1,49 @@
+# Local development override - Hot-reload with code mounting
+# Note: version is no longer required in newer Docker Compose
+# Use this for local development on your machine
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: crm_backend_local
+    entrypoint: []  # Override Dockerfile entrypoint for local development
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - .:/app  # Hot-reloading: changes on laptop update container instantly
+    ports:
+      - "8006:8000"
+    env_file:
+      - .env
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    environment:
+      - DEBUG=True
+      - DB_ECHO=True  # Show SQL queries in local development
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: crm_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@example.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: 'False'
+    ports:
+      - "5051:80"  # Changed to 5051 to avoid port conflict
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgadmin_data:

@@ -56,9 +56,20 @@ up-local: ## Start services for local development (hot-reload)
 	@echo "$(GREEN)Starting local development environment...$(NC)"
 	$(COMPOSE_LOCAL) up -d
 	@echo "$(GREEN)✅ Services started$(NC)"
-	@echo "$(YELLOW)API: http://localhost:8006$(NC)"
-	@echo "$(YELLOW)Swagger: http://localhost:8006/docs$(NC)"
-	@echo "$(YELLOW)pgAdmin: http://localhost:5051$(NC)"
+	@echo "$(YELLOW)Waiting for services to be ready...$(NC)"
+	@timeout /t 5 /nobreak >nul 2>&1 || sleep 5 || true
+	@echo "$(GREEN)✅ Services ready$(NC)"
+	@echo ""
+	@echo "$(GREEN)📋 Service URLs:$(NC)"
+	@echo "  $(YELLOW)API:$(NC)      http://localhost:8006"
+	@echo "  $(YELLOW)Swagger:$(NC)  http://localhost:8006/docs"
+	@echo "  $(YELLOW)ReDoc:$(NC)    http://localhost:8006/redoc"
+	@echo "  $(YELLOW)pgAdmin:$(NC)  http://localhost:5051"
+	@echo ""
+	@echo "$(GREEN)💡 Tips:$(NC)"
+	@echo "  - View logs: $(YELLOW)make logs-local$(NC)"
+	@echo "  - Stop services: $(YELLOW)make down-local$(NC)"
+	@echo "  - Open shell: $(YELLOW)make shell-local$(NC)"
 
 up-local-logs: ## Start local development with logs
 	@echo "$(GREEN)Starting local development environment with logs...$(NC)"

@@ -9,15 +9,26 @@ from app.contacts.models import Contact
 
 if TYPE_CHECKING:
     from app.folders.models import Folder
+    from app.tags.models import Tag
 
 
 class Task(SQLModel, table=True):
     __tablename__ = "tasks"
+    __table_args__ = (
+        # Composite foreign keys for tenant-safe references
+        # Note: SQLModel doesn't natively support composite FKs, so we enforce at application level
+        # Database-level enforcement can be added via raw SQL constraints if needed
+        {"comment": "Tasks: tenant-safe references to folders/contacts via composite FK"}
+    )
 
+    workspace_id: uuid.UUID = Field(foreign_key="workspaces.id", nullable=False)  # CRITICAL: Used in every query
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    workspace_id: uuid.UUID = Field(foreign_key="workspaces.id", nullable=False)  # CRITICAL: Used in every query (indexed via composite idx_tasks_folder_active)
-    folder_id: Optional[uuid.UUID] = Field(default=None, foreign_key="folders.id", description="Folder this task belongs to")  # Indexed via composite idx_tasks_folder_active
-    parent_task_id: Optional[uuid.UUID] = Field(default=None, foreign_key="tasks.id", description="Parent task for sub-tasks")
+    
+    # Tenant-safe references (composite FKs enforced at application level)
+    # Database-level: Ref: (workspace_id, folder_id) > folders.(workspace_id, id)
+    folder_id: Optional[uuid.UUID] = Field(default=None, description="Folder this task belongs to (tenant-safe)")
+    # Database-level: Ref: (workspace_id, contact_id) > contacts.(workspace_id, id)
+    contact_id: Optional[uuid.UUID] = Field(default=None, description="Link task to a contact (tenant-safe)")
     title: str = Field(nullable=False)
     description: Optional[str] = None
     status: TaskStatus = Field(nullable=False, default=TaskStatus.TODO)
@@ -26,16 +37,13 @@ class Task(SQLModel, table=True):
     completed_at: Optional[datetime] = None
     snooze_until: Optional[datetime] = Field(default=None, description="When to automatically change SNOOZED status back to TODO")
     assigned_to_user_id: Optional[uuid.UUID] = Field(default=None, foreign_key="users.id")
-    contact_id: Optional[uuid.UUID] = Field(default=None, foreign_key="contacts.id", description="Link task to a contact", index=True)  # For activity feed queries
     created_by: uuid.UUID = Field(foreign_key="users.id", nullable=False)
     position: Optional[float] = Field(default=None, description="Position for drag-and-drop ordering (Float)")
-    deleted_at: Optional[datetime] = Field(default=None, description="Soft delete timestamp (NULL if not deleted)")
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow, sa_column_kwargs={"onupdate": datetime.utcnow})
 
-    # Additional composite partial indexes (with WHERE clauses) are created via app.core.indexes.create_indexes()
-    # - idx_tasks_folder_active: (workspace_id, folder_id) WHERE deleted_at IS NULL (serves both workspace-only and folder queries)
-    # - idx_tasks_subtasks: (parent_task_id) WHERE deleted_at IS NULL
+    # Additional composite indexes are created via app.core.indexes.create_indexes()
+    # - idx_tasks_folder_active: (workspace_id, folder_id)
     # See app/core/indexes.py for index creation logic
     # Note: PostgreSQL does NOT auto-index foreign keys - all indexes are explicitly created
 
@@ -48,4 +56,7 @@ class Task(SQLModel, table=True):
     # creator: Optional[User] = Relationship()
     contact: Optional[Contact] = Relationship()
     folder: Optional["Folder"] = Relationship()
+    # Many-to-many relationship with tags
+    # Note: link_model is set dynamically to avoid circular imports
+    tags: List["Tag"] = Relationship(back_populates="tasks")
 

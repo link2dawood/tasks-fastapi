@@ -43,8 +43,7 @@ async def get_contact_by_id(
 async def get_workspace_contacts(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    user_id: uuid.UUID,
-    include_deleted: bool = False
+    user_id: uuid.UUID
 ) -> List[Contact]:
     """
     Get all contacts in a workspace.
@@ -64,10 +63,6 @@ async def get_workspace_contacts(
     
     # Build query
     statement = select(Contact).where(Contact.workspace_id == workspace_id)
-    
-    # Soft delete filter
-    if not include_deleted:
-        statement = statement.where(Contact.deleted_at.is_(None))
     
     # Order by name
     statement = statement.order_by(Contact.name.asc())
@@ -164,49 +159,28 @@ async def update_contact(
     contact.updated_at = datetime.utcnow()
     
     session.add(contact)
-    await session.commit()
+    await session.flush()
     await session.refresh(contact)
     
     return contact
 
 
-async def soft_delete_contact(
+async def delete_contact(
     session: AsyncSession,
     contact_id: uuid.UUID,
     user_id: uuid.UUID
-) -> Contact:
+) -> None:
     """
-    Soft delete a contact (sets deleted_at timestamp).
+    Delete a contact (hard delete - permanently removes from database).
     """
     # Get contact
-    statement = select(Contact).where(Contact.id == contact_id)
-    result = await session.execute(statement)
-    contact = result.scalar_one_or_none()
-    
+    contact = await get_contact_by_id(session, contact_id, user_id)
     if not contact:
         raise ValueError("Contact not found")
     
-    # CRITICAL: Validate workspace access
-    workspace_member_statement = select(WorkspaceMember).where(
-        WorkspaceMember.workspace_id == contact.workspace_id,
-        WorkspaceMember.user_id == user_id,
-        WorkspaceMember.status == MemberStatus.ACTIVE
-    )
-    result = await session.execute(workspace_member_statement)
-    member = result.scalar_one_or_none()
-    
-    if not member:
-        raise PermissionError("Access denied to this contact")
-    
-    # Soft delete: Set deleted_at timestamp
-    if contact.deleted_at is None:
-        contact.deleted_at = datetime.utcnow()
-        contact.updated_at = datetime.utcnow()
-        session.add(contact)
-        await session.commit()
-        await session.refresh(contact)
-    
-    return contact
+    # Hard delete: Permanently remove from database
+    await session.delete(contact)
+    await session.flush()
 
 
 async def get_contact_activities(
@@ -227,8 +201,7 @@ async def get_contact_activities(
     
     # Get all tasks for this contact
     statement = select(Task).where(
-        Task.contact_id == contact_id,
-        Task.deleted_at.is_(None)  # Exclude deleted tasks
+        Task.contact_id == contact_id
     ).order_by(Task.created_at.desc())  # Most recent first
     
     result = await session.execute(statement)

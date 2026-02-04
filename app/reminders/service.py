@@ -20,7 +20,7 @@ async def create_reminder(
     CRITICAL: Validates user has access to task's workspace.
     """
     # Get task to validate access
-    task_statement = select(Task).where(Task.id == task_id, Task.deleted_at.is_(None))
+    task_statement = select(Task).where(Task.id == task_id)
     result = await session.execute(task_statement)
     task = result.scalar_one_or_none()
     
@@ -39,8 +39,9 @@ async def create_reminder(
     if not member:
         raise PermissionError("Access denied to this task")
     
-    # Create reminder
+    # Create reminder with denormalized workspace_id (for scheduler performance)
     reminder = Reminder(
+        workspace_id=task.workspace_id,  # Denormalized for scheduler performance
         task_id=task_id,
         reminder_at=reminder_at,
         created_by=user_id
@@ -76,21 +77,9 @@ async def get_upcoming_reminders(
     if not workspace_ids:
         return []
     
-    # Get tasks in user's workspaces
-    task_statement = select(Task.id).where(
-        Task.workspace_id.in_(workspace_ids),
-        Task.deleted_at.is_(None)
-    )
-    result = await session.execute(task_statement)
-    task_ids = [row[0] for row in result.all()]
-    
-    if not task_ids:
-        return []
-    
-    # Get upcoming reminders for those tasks
+    # Get upcoming reminders using denormalized workspace_id (no join needed)
     reminder_statement = select(Reminder).where(
-        Reminder.task_id.in_(task_ids),
-        Reminder.deleted_at.is_(None),
+        Reminder.workspace_id.in_(workspace_ids),  # Use denormalized workspace_id for performance
         Reminder.reminder_at >= now,
         Reminder.reminder_at <= future,
         Reminder.notified == False
@@ -106,11 +95,11 @@ async def delete_reminder(
     user_id: uuid.UUID
 ) -> None:
     """
-    Cancel a reminder (soft delete).
+    Cancel a reminder (hard delete - permanently removes from database).
     CRITICAL: Validates user has access to reminder's task workspace.
     """
     # Get reminder
-    reminder_statement = select(Reminder).where(Reminder.id == reminder_id, Reminder.deleted_at.is_(None))
+    reminder_statement = select(Reminder).where(Reminder.id == reminder_id)
     result = await session.execute(reminder_statement)
     reminder = result.scalar_one_or_none()
     
@@ -118,7 +107,7 @@ async def delete_reminder(
         raise ValueError("Reminder not found")
     
     # Get task to validate access
-    task_statement = select(Task).where(Task.id == reminder.task_id, Task.deleted_at.is_(None))
+    task_statement = select(Task).where(Task.id == reminder.task_id)
     result = await session.execute(task_statement)
     task = result.scalar_one_or_none()
     
@@ -137,8 +126,7 @@ async def delete_reminder(
     if not member:
         raise PermissionError("Access denied to this reminder")
     
-    # Soft delete
-    reminder.deleted_at = datetime.utcnow()
-    session.add(reminder)
+    # Hard delete
+    await session.delete(reminder)
     await session.flush()
 

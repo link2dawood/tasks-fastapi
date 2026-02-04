@@ -9,6 +9,7 @@ from app.folders.models import Folder
 from app.tasks.models import Task
 from app.reminders.models import Reminder
 from app.contacts.models import Contact
+from app.tags.models import Tag, TaskTag  # Import tags models to register with SQLModel
 from app.core.config import settings
 
 

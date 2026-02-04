@@ -16,7 +16,7 @@ async def get_folder_by_id(
     Get a folder by ID.
     CRITICAL: Validates user has access to folder's workspace.
     """
-    statement = select(Folder).where(Folder.id == folder_id, Folder.deleted_at.is_(None))
+    statement = select(Folder).where(Folder.id == folder_id)
     result = await session.execute(statement)
     folder = result.scalar_one_or_none()
     
@@ -41,8 +41,7 @@ async def get_folder_by_id(
 async def get_workspace_folders(
     session: AsyncSession,
     workspace_id: uuid.UUID,
-    user_id: uuid.UUID,
-    include_deleted: bool = False
+    user_id: uuid.UUID
 ) -> List[Folder]:
     """
     Get all folders in a workspace.
@@ -62,9 +61,6 @@ async def get_workspace_folders(
     
     # Get folders
     statement = select(Folder).where(Folder.workspace_id == workspace_id)
-    
-    if not include_deleted:
-        statement = statement.where(Folder.deleted_at.is_(None))
     
     result = await session.execute(statement)
     return list(result.scalars().all())
@@ -146,11 +142,10 @@ async def delete_folder(
     cascade_delete_tasks: bool = False
 ) -> None:
     """
-    Delete a folder (soft delete by default).
-    If cascade_delete_tasks is True, also soft-deletes all tasks in the folder.
+    Delete a folder (hard delete).
+    If cascade_delete_tasks is True, also deletes all tasks in the folder.
     CRITICAL: Validates user has access to folder's workspace.
     """
-    from datetime import datetime
     from app.tasks.models import Task
     
     folder = await get_folder_by_id(session, folder_id, user_id)
@@ -158,21 +153,18 @@ async def delete_folder(
     if not folder:
         raise ValueError("Folder not found")
     
-    # If cascade delete, soft-delete all tasks in the folder
+    # If cascade delete, delete all tasks in the folder
     if cascade_delete_tasks:
         tasks_statement = select(Task).where(
-            Task.folder_id == folder_id,
-            Task.deleted_at.is_(None)
+            Task.folder_id == folder_id
         )
         result = await session.execute(tasks_statement)
         tasks = result.scalars().all()
         
         for task in tasks:
-            task.deleted_at = datetime.utcnow()
-            session.add(task)
+            await session.delete(task)
     
-    # Soft delete the folder
-    folder.deleted_at = datetime.utcnow()
-    session.add(folder)
+    # Hard delete the folder
+    await session.delete(folder)
     await session.flush()
 

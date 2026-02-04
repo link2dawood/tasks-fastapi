@@ -21,6 +21,7 @@ class Workspace(SQLModel, table=True):
     tasks: List["Task"] = Relationship(back_populates="workspace")
     contacts: List["Contact"] = Relationship(back_populates="workspace")
     folders: List["Folder"] = Relationship(back_populates="workspace")
+    tags: List["Tag"] = Relationship(back_populates="workspace")
 
 
 class WorkspaceMember(SQLModel, table=True):

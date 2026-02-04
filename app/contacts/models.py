@@ -8,9 +8,14 @@ from app.users.models import User
 
 class Contact(SQLModel, table=True):
     __tablename__ = "contacts"
+    __table_args__ = (
+        # Composite primary key: (workspace_id, id) for tenant-safe uniqueness
+        # This ensures contact IDs are unique within a workspace, not globally
+        {"comment": "Tenant-safe contacts: composite PK ensures (workspace_id, id) uniqueness"}
+    )
 
-    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
-    workspace_id: uuid.UUID = Field(foreign_key="workspaces.id", nullable=False)  # CRITICAL: Used in every query (indexed via idx_contacts_workspace_active)
+    workspace_id: uuid.UUID = Field(foreign_key="workspaces.id", primary_key=True)  # Part of composite PK
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)  # Part of composite PK
     name: str = Field(nullable=False, description="Contact full name")
     email: Optional[str] = Field(default=None, description="Contact email address")
     phone: Optional[str] = Field(default=None, description="Contact phone number")
@@ -18,11 +23,9 @@ class Contact(SQLModel, table=True):
     created_by: uuid.UUID = Field(foreign_key="users.id", nullable=False)
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow, sa_column_kwargs={"onupdate": datetime.utcnow})
-    deleted_at: Optional[datetime] = Field(default=None, description="Soft delete timestamp (NULL if not deleted)")
 
-    # Composite partial indexes are created via app.core.indexes.create_indexes()
-    # - idx_contacts_workspace_active: (workspace_id) WHERE deleted_at IS NULL
-    # This allows for partial indexes (WHERE clauses) which are more efficient than full indexes
+    # Composite indexes are created via app.core.indexes.create_indexes()
+    # - idx_contacts_workspace: (workspace_id)
     # See app/core/indexes.py for index creation logic
     # Note: PostgreSQL does NOT auto-index foreign keys - all indexes are explicitly created
 

@@ -18,10 +18,10 @@ from app.users.route import router as users_router
 from app.workspaces.route import router as workspaces_router
 from app.folders.route import router as folders_router
 from app.tasks.route import router as tasks_router
-from app.subtasks.route import router as subtasks_router
 from app.reminders.route import router as reminders_router
 from app.planner.route import router as planner_router
 from app.contacts.route import router as contacts_router
+from app.tags.route import router as tags_router
 
 # Create FastAPI app with Swagger UI enabled (default)
 app = FastAPI(
@@ -49,6 +49,7 @@ def custom_openapi():
         description="Multi-tenant CRM Backend with Task Management. "
                    "Use the 'Authorize' button (🔒) to add your JWT token for authenticated endpoints.",
         routes=app.routes,
+        openapi_version="3.1.0",  # OpenAPI 3.1 specification
     )
     
     # Add security scheme for JWT Bearer token
@@ -108,10 +109,10 @@ app.include_router(users_router)  # Users module (kept for backward compatibilit
 app.include_router(workspaces_router)  # Workspace management
 app.include_router(folders_router)  # Folder/List management
 app.include_router(tasks_router)  # Task management
-app.include_router(subtasks_router)  # Sub-tasks/Checklist management
 app.include_router(reminders_router)  # Reminders management
 app.include_router(planner_router)  # Daily planner/My Day
 app.include_router(contacts_router)  # Contact management
+app.include_router(tags_router)  # Tag management
 
 @app.get("/")
 async def root():

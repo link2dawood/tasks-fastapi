@@ -32,7 +32,6 @@ class ContactRead(ContactBase):
     created_by: UUID
     created_at: datetime
     updated_at: datetime
-    deleted_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True

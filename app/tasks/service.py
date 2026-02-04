@@ -18,7 +18,6 @@ async def get_user_tasks(
     folder_id: Optional[uuid.UUID] = None,
     priority: Optional[str] = None,  # TaskPriority enum value as string
     due_today: Optional[bool] = None,
-    include_deleted: bool = False,
     timezone: Optional[str] = None
 ) -> List[Task]:
     """
@@ -30,14 +29,12 @@ async def get_user_tasks(
     - Ensures proper multi-tenant isolation
     
     Phase 3 "Any.do" Polish:
-    - Soft delete: Only returns non-deleted tasks (deleted_at IS NULL) by default
     - "My Day" Logic: Supports due_today filter for daily planner
     - Position sorting: Orders by position (ascending) for drag-and-drop UI
     
     Args:
         status_filter: Filter by status (useful for hiding done tasks)
         due_today: If True, only return tasks due today (between start and end of day)
-        include_deleted: If True, include soft-deleted tasks (default: False)
     """
     # CRITICAL: Verify user has access to this workspace
     workspace_member_statement = select(WorkspaceMember).where(
@@ -53,10 +50,6 @@ async def get_user_tasks(
     
     # Build query - ALWAYS filter by workspace_id
     statement = select(Task).where(Task.workspace_id == workspace_id)
-    
-    # Soft delete filter: Exclude deleted tasks by default
-    if not include_deleted:
-        statement = statement.where(Task.deleted_at.is_(None))
     
     # "My Day" Logic: Filter tasks due today (with timezone support)
     if due_today:
@@ -104,13 +97,11 @@ async def get_user_tasks(
         except ValueError:
             pass  # Invalid priority, ignore filter
     
-    # Exclude sub-tasks by default (only show parent tasks)
-    statement = statement.where(Task.parent_task_id.is_(None))
     
     # Position sorting: Order by position (ascending) for drag-and-drop UI
     # Tasks without position come last
     # Note: If ORDER BY position becomes slow with many tasks, consider adding index:
-    # idx_tasks_ordering: (workspace_id, folder_id, position) WHERE deleted_at IS NULL
+    # idx_tasks_ordering: (workspace_id, folder_id, position)
     # This matches the exact list view query pattern and replaces needing separate position index.
     statement = statement.order_by(
         Task.position.asc().nulls_last(),
@@ -136,7 +127,7 @@ async def create_task(
     assigned_to_user_id: Optional[uuid.UUID] = None,
     contact_id: Optional[uuid.UUID] = None,
     position: Optional[float] = None,
-    parent_task_id: Optional[uuid.UUID] = None
+    tag_ids: Optional[List[uuid.UUID]] = None  # Optional tags
 ) -> Task:
     """
     Business logic: Create a task.
@@ -176,8 +167,7 @@ async def create_task(
         from app.contacts.models import Contact
         contact_statement = select(Contact).where(
             Contact.id == contact_id,
-            Contact.workspace_id == workspace_id,
-            Contact.deleted_at.is_(None)
+            Contact.workspace_id == workspace_id
         )
         result = await session.execute(contact_statement)
         contact = result.first()
@@ -191,25 +181,12 @@ async def create_task(
         from app.folders.models import Folder
         folder_statement = select(Folder).where(
             Folder.id == folder_id,
-            Folder.workspace_id == workspace_id,
-            Folder.deleted_at.is_(None)
+            Folder.workspace_id == workspace_id
         )
         result = await session.execute(folder_statement)
         folder = result.first()
         if not folder:
             raise ValueError("folder_id must belong to the workspace")
-    
-    # CRITICAL: Validate parent_task_id belongs to the same workspace (if provided)
-    if parent_task_id:
-        parent_task_statement = select(Task).where(
-            Task.id == parent_task_id,
-            Task.workspace_id == workspace_id,
-            Task.deleted_at.is_(None)
-        )
-        result = await session.execute(parent_task_statement)
-        parent_task = result.scalar_one_or_none()
-        if not parent_task:
-            raise ValueError("Parent task not found or does not belong to this workspace")
     
     # Parse priority
     from app.core.enums import TaskPriority
@@ -223,8 +200,7 @@ async def create_task(
     # Auto-assign position if not provided (for drag-and-drop ordering)
     if position is None:
         max_position_statement = select(func.max(Task.position)).where(
-            Task.workspace_id == workspace_id,
-            Task.deleted_at.is_(None)
+            Task.workspace_id == workspace_id
         )
         result = await session.execute(max_position_statement)
         max_position = result.first() or 0.0
@@ -238,7 +214,6 @@ async def create_task(
     new_task = Task(
         workspace_id=workspace_id,
         folder_id=folder_id,
-        parent_task_id=parent_task_id,
         title=title,
         description=description,
         status=status,
@@ -252,6 +227,30 @@ async def create_task(
     )
     
     session.add(new_task)
+    await session.flush()
+    
+    # Handle tags (optional)
+    if tag_ids:
+        from app.tags.models import Tag, TaskTag
+        # Validate all tags belong to workspace
+        for tag_id in tag_ids:
+            tag_statement = select(Tag).where(
+                Tag.id == tag_id,
+                Tag.workspace_id == workspace_id
+            )
+            result = await session.execute(tag_statement)
+            tag = result.scalar_one_or_none()
+            if not tag:
+                raise ValueError(f"Tag {tag_id} not found or does not belong to this workspace")
+            
+            # Create TaskTag relationship
+            task_tag = TaskTag(
+                task_id=new_task.id,
+                tag_workspace_id=workspace_id,
+                tag_id=tag_id
+            )
+            session.add(task_tag)
+    
     await session.flush()
     await session.refresh(new_task)
     
@@ -271,7 +270,8 @@ async def update_task(
     snooze_until: Optional[datetime] = None,
     assigned_to_user_id: Optional[uuid.UUID] = None,
     contact_id: Optional[uuid.UUID] = None,
-    position: Optional[float] = None
+    position: Optional[float] = None,
+    tag_ids: Optional[List[uuid.UUID]] = None  # Optional tags (replaces existing)
 ) -> Task:
     """
     Business logic: Update a task (PATCH - only update provided fields).
@@ -319,8 +319,7 @@ async def update_task(
         from app.folders.models import Folder
         folder_statement = select(Folder).where(
             Folder.id == folder_id,
-            Folder.workspace_id == task.workspace_id,
-            Folder.deleted_at.is_(None)
+            Folder.workspace_id == task.workspace_id
         )
         result = await session.execute(folder_statement)
         folder = result.first()
@@ -334,8 +333,7 @@ async def update_task(
         from app.contacts.models import Contact
         contact_statement = select(Contact).where(
             Contact.id == contact_id,
-            Contact.workspace_id == task.workspace_id,
-            Contact.deleted_at.is_(None)
+            Contact.workspace_id == task.workspace_id
         )
         result = await session.execute(contact_statement)
         contact = result.first()
@@ -397,6 +395,37 @@ async def update_task(
     if position is not None:
         task.position = position
     
+    # Handle tags (optional - replaces existing tags if provided)
+    if tag_ids is not None:
+        from app.tags.models import Tag, TaskTag
+        # Remove existing tags
+        existing_tags_statement = select(TaskTag).where(TaskTag.task_id == task_id)
+        result = await session.execute(existing_tags_statement)
+        existing_task_tags = result.scalars().all()
+        for task_tag in existing_task_tags:
+            await session.delete(task_tag)
+        
+        # Add new tags
+        if tag_ids:  # Only if list is not empty
+            for tag_id in tag_ids:
+                # Validate tag belongs to workspace
+                tag_statement = select(Tag).where(
+                    Tag.id == tag_id,
+                    Tag.workspace_id == task.workspace_id
+                )
+                result = await session.execute(tag_statement)
+                tag = result.scalar_one_or_none()
+                if not tag:
+                    raise ValueError(f"Tag {tag_id} not found or does not belong to this workspace")
+                
+                # Create TaskTag relationship
+                task_tag = TaskTag(
+                    task_id=task.id,
+                    tag_workspace_id=task.workspace_id,
+                    tag_id=tag_id
+                )
+                session.add(task_tag)
+    
     task.updated_at = datetime.utcnow()
     
     session.add(task)
@@ -433,67 +462,32 @@ async def get_task_by_id(
     if not member:
         raise PermissionError("Access denied to this task")
     
+    # Load tags for the task
+    from app.tags.models import Tag, TaskTag
+    task_tags_statement = select(Tag).join(TaskTag).where(
+        TaskTag.task_id == task.id
+    )
+    tags_result = await session.execute(task_tags_statement)
+    task.tags = list(tags_result.scalars().all())
+    
     return task
 
 
-async def soft_delete_task(
+async def delete_task(
     session: AsyncSession,
     task_id: uuid.UUID,
     user_id: uuid.UUID
-) -> Task:
+) -> None:
     """
-    Business logic: Soft delete a task (sets deleted_at timestamp).
+    Business logic: Delete a task (hard delete).
     - CRITICAL: Validates user has access to task's workspace
-    - Does not permanently delete, allows for recovery
+    - Permanently deletes the task from database
     """
     task = await get_task_by_id(session, task_id, user_id)
     
-    # Soft delete: Set deleted_at timestamp
-    task.deleted_at = datetime.utcnow()
-    
-    session.add(task)
+    # Hard delete: Permanently remove from database
+    await session.delete(task)
     await session.flush()
-    await session.refresh(task)
-    
-    return task
-
-
-async def restore_task(
-    session: AsyncSession,
-    task_id: uuid.UUID,
-    user_id: uuid.UUID
-) -> Task:
-    """
-    Business logic: Restore a soft-deleted task (clears deleted_at).
-    - CRITICAL: Validates user has access to task's workspace
-    """
-    # Get task including deleted ones
-    statement = select(Task).where(Task.id == task_id)
-    result = await session.execute(statement)
-    task = result.scalar_one_or_none()
-    
-    if not task:
-        raise ValueError("Task not found")
-    
-    # Validate workspace access
-    workspace_member_statement = select(WorkspaceMember).where(
-        WorkspaceMember.workspace_id == task.workspace_id,
-        WorkspaceMember.user_id == user_id,
-        WorkspaceMember.status == MemberStatus.ACTIVE
-    )
-    result = await session.execute(workspace_member_statement)
-    member = result.scalar_one_or_none()
-    if not member:
-        raise PermissionError("Access denied to this task")
-    
-    # Restore: Clear deleted_at
-    task.deleted_at = None
-    
-    session.add(task)
-    await session.flush()
-    await session.refresh(task)
-    
-    return task
 
 
 async def normalize_task_positions(
@@ -518,10 +512,9 @@ async def normalize_task_positions(
     if not member:
         raise PermissionError("Access denied to this workspace")
     
-    # Get all non-deleted tasks ordered by current position
+    # Get all tasks ordered by current position
     statement = select(Task).where(
-        Task.workspace_id == workspace_id,
-        Task.deleted_at.is_(None)
+        Task.workspace_id == workspace_id
     ).order_by(
         Task.position.asc().nulls_last(),
         Task.created_at.asc()

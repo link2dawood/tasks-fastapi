@@ -5,6 +5,7 @@ This ensures the app won't even start if a critical variable is missing.
 """
 from pydantic_settings import BaseSettings
 from pydantic import Field, field_validator
+from typing import Optional
 
 
 class Settings(BaseSettings):
@@ -53,6 +54,67 @@ class Settings(BaseSettings):
     DB_ECHO: bool = Field(
         default=False,
         description="Echo SQL queries (set to False in production)"
+    )
+    
+    # Digital Ocean Spaces (S3-compatible) - For avatars & media files
+    DO_SPACES_ENDPOINT: Optional[str] = Field(
+        default=None,
+        description="Digital Ocean Spaces endpoint (e.g., nyc3.digitaloceanspaces.com)"
+    )
+    DO_SPACES_KEY: Optional[str] = Field(
+        default=None,
+        description="Digital Ocean Spaces access key ID"
+    )
+    DO_SPACES_SECRET: Optional[str] = Field(
+        default=None,
+        description="Digital Ocean Spaces secret access key"
+    )
+    DO_SPACES_BUCKET: Optional[str] = Field(
+        default=None,
+        description="Digital Ocean Spaces bucket name"
+    )
+    DO_SPACES_REGION: Optional[str] = Field(
+        default="nyc3",
+        description="Digital Ocean Spaces region (default: nyc3)"
+    )
+    DO_SPACES_CDN_URL: Optional[str] = Field(
+        default=None,
+        description="CDN URL for public access (if using CDN)"
+    )
+    
+    # Email Configuration - For OTP and notifications
+    SMTP_HOST: Optional[str] = Field(
+        default=None,
+        description="SMTP server host (e.g., smtp.gmail.com)"
+    )
+    SMTP_PORT: Optional[int] = Field(
+        default=587,
+        description="SMTP server port (default: 587 for TLS)"
+    )
+    SMTP_USER: Optional[str] = Field(
+        default=None,
+        description="SMTP username/email"
+    )
+    SMTP_PASSWORD: Optional[str] = Field(
+        default=None,
+        description="SMTP password"
+    )
+    SMTP_FROM_EMAIL: Optional[str] = Field(
+        default=None,
+        description="From email address for sending emails"
+    )
+    SMTP_FROM_NAME: Optional[str] = Field(
+        default="CRM Backend",
+        description="From name for sending emails"
+    )
+    SMTP_USE_TLS: bool = Field(
+        default=True,
+        description="Use TLS for SMTP connection"
+    )
+    OTP_EXPIRY_MINUTES: int = Field(
+        default=10,
+        ge=1,
+        description="OTP expiration time in minutes (default: 10)"
     )
     
     @field_validator("SECRET_KEY")

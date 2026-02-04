@@ -9,18 +9,28 @@ from app.auth.schema import (
     ChangePassword,
     ForgotPassword,
     ResetPassword,
-    MessageResponse
+    MessageResponse,
+    SendOTPRequest,
+    VerifyOTPRequest,
+    ResendOTPRequest
 )
 from app.auth.service import (
     create_user_with_workspace,
     authenticate_user,
     get_user_workspace,
     generate_password_reset_token,
-    reset_password_with_token
+    reset_password_with_token,
+    generate_and_send_otp,
+    verify_otp,
+    resend_otp
 )
 from app.users.service import change_user_password
 from app.core.security import create_access_token
+from app.core.config import settings
 import uuid
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -37,12 +47,24 @@ async def signup(
     1. Validate: Check if email exists
     2. Hash: Secure the password
     3. Atomic Creation (single transaction):
-       - Create User
-       - Create Workspace (named "{Name}'s Team" or "My Workspace")
+       - Create User (with email_verified=False initially)
+       - Create Workspace automatically (named "My Workspace")
        - Create WorkspaceMember with role owner
-    4. JWT: Return access token with user_id and workspace_id
+    4. Automatically generate and send OTP code via email for email verification
+    5. JWT: Return access token with user_id and workspace_id
     
     All operations are atomic - if any step fails, entire transaction rolls back.
+    
+    After Signup:
+    - User receives a 6-digit OTP code via email (if email service is configured)
+    - User can verify email using POST /auth/verify-otp
+    - User can resend OTP using POST /auth/resend-otp if needed
+    - In DEBUG mode, OTP is logged to console for testing
+    
+    Note: 
+    - Workspace is automatically created during signup. One workspace per user.
+    - Workspace information is available in the profile GET response (/profile/me).
+    - Email verification is optional but recommended for account security.
     """
     try:
         new_user, new_workspace, workspace_member = await create_user_with_workspace(
@@ -56,6 +78,22 @@ async def signup(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
+
+    # Automatically send OTP for email verification after signup
+    try:
+        await generate_and_send_otp(
+            session=session,
+            email=new_user.email
+        )
+    except Exception as e:
+        # Log error but don't fail signup if email sending fails
+        logger.warning(f"Failed to send OTP email during signup: {e}")
+        # In debug mode, log the OTP for testing
+        if settings.DEBUG:
+            # Refresh user to get the OTP that was generated
+            await session.refresh(new_user)
+            if new_user.otp_code:
+                logger.info(f"DEBUG MODE: OTP for {new_user.email} is {new_user.otp_code}")
 
     # Create JWT token with user_id and workspace_id
     token_data = {
@@ -202,6 +240,80 @@ async def reset_password(
         )
     
     return MessageResponse(message="Password reset successfully")
+
+
+@router.post("/send-otp", response_model=MessageResponse)
+async def send_otp(
+    otp_request: SendOTPRequest,
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Send OTP code for email verification.
+    
+    This endpoint generates a 6-digit OTP code and sends it to the user's email.
+    The OTP expires after a configured time (default: 10 minutes).
+    
+    Note: For security, this endpoint always returns success even if email doesn't exist.
+    """
+    success = await generate_and_send_otp(
+        session=session,
+        email=otp_request.email
+    )
+    
+    # Always return success message (don't reveal if email exists)
+    return MessageResponse(
+        message="If the email exists and is not verified, an OTP code has been sent."
+    )
+
+
+@router.post("/verify-otp", response_model=MessageResponse)
+async def verify_otp_endpoint(
+    verify_request: VerifyOTPRequest,
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Verify OTP code for email verification.
+    
+    This endpoint verifies the OTP code sent to the user's email.
+    If valid, the user's email is marked as verified.
+    """
+    is_valid = await verify_otp(
+        session=session,
+        email=verify_request.email,
+        otp_code=verify_request.otp_code
+    )
+    
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired OTP code"
+        )
+    
+    return MessageResponse(message="Email verified successfully")
+
+
+@router.post("/resend-otp", response_model=MessageResponse)
+async def resend_otp_endpoint(
+    resend_request: ResendOTPRequest,
+    session: AsyncSession = Depends(get_session)
+):
+    """
+    Resend OTP code for email verification.
+    
+    This endpoint generates a new OTP code and sends it to the user's email.
+    Useful when the previous OTP has expired or was not received.
+    
+    Note: For security, this endpoint always returns success even if email doesn't exist.
+    """
+    success = await resend_otp(
+        session=session,
+        email=resend_request.email
+    )
+    
+    # Always return success message (don't reveal if email exists or is already verified)
+    return MessageResponse(
+        message="If the email exists and is not verified, a new OTP code has been sent."
+    )
 
 
 # NOTE: Workspace switching is disabled for now.

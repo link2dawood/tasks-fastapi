@@ -31,8 +31,7 @@ async def check_expired_snoozes():
             statement = select(Task).where(
                 Task.status == TaskStatus.SNOOZED,
                 Task.snooze_until.isnot(None),
-                Task.snooze_until <= now,
-                Task.deleted_at.is_(None)  # Don't process deleted tasks
+                Task.snooze_until <= now
             )
             
             result = await session.execute(statement)

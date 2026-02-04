@@ -37,3 +37,19 @@ class ResetPassword(BaseModel):
 class MessageResponse(BaseModel):
     message: str
 
+
+class SendOTPRequest(BaseModel):
+    """Request to send OTP for email verification"""
+    email: EmailStr = Field(..., description="Email address to send OTP")
+
+
+class VerifyOTPRequest(BaseModel):
+    """Request to verify OTP code"""
+    email: EmailStr = Field(..., description="Email address")
+    otp_code: str = Field(..., min_length=6, max_length=6, description="6-digit OTP code")
+
+
+class ResendOTPRequest(BaseModel):
+    """Request to resend OTP code"""
+    email: EmailStr = Field(..., description="Email address to resend OTP")
+

@@ -48,7 +48,6 @@ async def get_today_tasks(
     # Get tasks due today
     statement = select(Task).where(
         Task.workspace_id == workspace_id,
-        Task.deleted_at.is_(None),
         Task.due_at >= start_of_day_utc,
         Task.due_at < end_of_day_utc
     ).order_by(Task.priority.desc(), Task.position.asc().nulls_last(), Task.created_at.asc())
@@ -68,7 +67,7 @@ async def add_task_to_today(
     CRITICAL: Validates user has access to task's workspace.
     """
     # Get task
-    task_statement = select(Task).where(Task.id == task_id, Task.deleted_at.is_(None))
+    task_statement = select(Task).where(Task.id == task_id)
     result = await session.execute(task_statement)
     task = result.scalar_one_or_none()
     
@@ -116,7 +115,7 @@ async def remove_task_from_today(
     CRITICAL: Validates user has access to task's workspace.
     """
     # Get task
-    task_statement = select(Task).where(Task.id == task_id, Task.deleted_at.is_(None))
+    task_statement = select(Task).where(Task.id == task_id)
     result = await session.execute(task_statement)
     task = result.scalar_one_or_none()
     

@@ -11,7 +11,7 @@ from app.contacts.service import (
     get_workspace_contacts,
     create_contact,
     update_contact,
-    soft_delete_contact,
+    delete_contact,
     get_contact_activities
 )
 from app.tasks.schema import TaskRead
@@ -21,7 +21,6 @@ router = APIRouter(prefix="/contacts", tags=["contacts"])
 
 @router.get("/", response_model=List[ContactRead])
 async def list_contacts(
-    include_deleted: bool = Query(False, description="Include soft-deleted contacts"),
     current_user_id: uuid.UUID = Depends(get_current_user_id),
     current_workspace_id: uuid.UUID = Depends(get_current_workspace_id),
     session: AsyncSession = Depends(get_session)
@@ -34,8 +33,7 @@ async def list_contacts(
         contacts = await get_workspace_contacts(
             session=session,
             workspace_id=current_workspace_id,
-            user_id=current_user_id,
-            include_deleted=include_deleted
+            user_id=current_user_id
         )
     except PermissionError as e:
         raise HTTPException(
@@ -140,19 +138,19 @@ async def update_contact_endpoint(
     return ContactRead.model_validate(updated_contact)
 
 
-@router.delete("/{contact_id}", response_model=ContactRead)
-async def delete_contact(
+@router.delete("/{contact_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_contact_endpoint(
     contact_id: str,
     current_user_id: uuid.UUID = Depends(get_current_user_id),
     session: AsyncSession = Depends(get_session)
 ):
     """
-    Soft delete a contact (sets deleted_at timestamp).
+    Delete a contact (hard delete - permanently removes from database).
     """
     contact_uuid = uuid.UUID(contact_id)
     
     try:
-        deleted_contact = await soft_delete_contact(
+        await delete_contact(
             session=session,
             contact_id=contact_uuid,
             user_id=current_user_id
@@ -168,7 +166,7 @@ async def delete_contact(
             detail=str(e)
         )
     
-    return ContactRead.model_validate(deleted_contact)
+    return None
 
 
 @router.get("/{contact_id}/activities", response_model=ContactWithActivities)

@@ -18,7 +18,6 @@ class ReminderRead(BaseModel):
     notified: bool
     created_by: UUID
     created_at: datetime
-    deleted_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True

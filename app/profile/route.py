@@ -17,13 +17,19 @@ async def get_current_profile(
 ):
     """
     Get current authenticated user profile.
-    Returns full profile information including timestamps.
+    Returns full profile information including workspace (automatically created during signup).
     """
-    user = await get_user_profile(session, current_user_id)
+    user, workspace = await get_user_profile(session, current_user_id)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found"
+        )
+    
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Workspace not found for user. This should not happen - workspace is created during signup."
         )
     
     return ProfileResponse(
@@ -32,7 +38,13 @@ async def get_current_profile(
         full_name=user.full_name,
         is_active=user.is_active,
         created_at=user.created_at,
-        updated_at=user.updated_at
+        updated_at=user.updated_at,
+        workspace={
+            "id": str(workspace.id),
+            "name": workspace.name,
+            "created_at": workspace.created_at,
+            "updated_at": workspace.updated_at
+        }
     )
 
 
@@ -59,12 +71,28 @@ async def update_current_profile(
             detail=str(e)
         )
     
+    # Get workspace for updated user
+    from app.profile.service import get_user_profile
+    _, workspace = await get_user_profile(session, current_user_id)
+    
+    if not workspace:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Workspace not found for user. This should not happen - workspace is created during signup."
+        )
+    
     return ProfileResponse(
         id=str(updated_user.id),
         email=updated_user.email,
         full_name=updated_user.full_name,
         is_active=updated_user.is_active,
         created_at=updated_user.created_at,
-        updated_at=updated_user.updated_at
+        updated_at=updated_user.updated_at,
+        workspace={
+            "id": str(workspace.id),
+            "name": workspace.name,
+            "created_at": workspace.created_at,
+            "updated_at": workspace.updated_at
+        }
     )
 

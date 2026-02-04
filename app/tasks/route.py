@@ -12,18 +12,30 @@ from app.core.dependencies import (
     ensure_workspace_access
 )
 from app.core.enums import TaskStatus
-from app.tasks.schema import TaskCreate, TaskUpdate, TaskRead
+from app.tasks.schema import TaskCreate, TaskUpdate, TaskRead, TagSimple
 from app.tasks.service import (
     get_user_tasks,
     create_task,
     update_task,
     get_task_by_id,
-    soft_delete_task,
-    restore_task,
+    delete_task,
     normalize_task_positions
 )
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+
+def task_to_response(task) -> TaskRead:
+    """Helper function to convert task model to TaskRead response with tags"""
+    task_dict = TaskRead.model_validate(task).model_dump()
+    if hasattr(task, 'tags') and task.tags:
+        task_dict['tags'] = [
+            TagSimple(id=tag.id, name=tag.name, color=tag.color)
+            for tag in task.tags
+        ]
+    else:
+        task_dict['tags'] = []
+    return TaskRead(**task_dict)
 
 
 @router.get("/", response_model=List[TaskRead])
@@ -32,7 +44,6 @@ async def list_tasks(
     folder_id: Optional[str] = Query(None, description="Filter by folder ID"),
     priority: Optional[str] = Query(None, description="Filter by priority (low, medium, high, urgent)"),
     due_today: Optional[bool] = Query(None, description="Filter tasks due today (My Day logic)"),
-    include_deleted: bool = Query(False, description="Include soft-deleted tasks"),
     timezone: Optional[str] = Header(None, alias="X-Timezone", description="User's timezone (e.g., 'America/New_York') for My Day calculation"),
     current_user_id: uuid.UUID = Depends(get_current_user_id),
     current_workspace_id: uuid.UUID = Depends(get_current_workspace_id),  # From JWT token
@@ -46,7 +57,6 @@ async def list_tasks(
     
     Phase 3 "Any.do" Polish:
     - due_today: Filter tasks due today (for "My Day" daily planner)
-    - include_deleted: Include soft-deleted tasks (default: False)
     - Position sorting: Tasks are automatically sorted by position for drag-and-drop UI
     """
     try:
@@ -68,7 +78,6 @@ async def list_tasks(
             folder_id=folder_uuid,
             priority=priority,
             due_today=due_today,
-            include_deleted=include_deleted,
             timezone=timezone  # Pass timezone for My Day calculation
         )
     except PermissionError as e:
@@ -77,7 +86,7 @@ async def list_tasks(
             detail=str(e)
         )
     
-    return [TaskRead.model_validate(task) for task in tasks]
+    return [task_to_response(task) for task in tasks]
 
 
 @router.post("/", response_model=TaskRead, status_code=status.HTTP_201_CREATED)
@@ -109,7 +118,8 @@ async def create_task_endpoint(
             snooze_until=task_data.snooze_until,
             assigned_to_user_id=task_data.assigned_to_user_id,
             contact_id=task_data.contact_id,
-            position=task_data.position
+            position=task_data.position,
+            tag_ids=task_data.tag_ids  # Optional tags
         )
     except PermissionError as e:
         raise HTTPException(
@@ -122,7 +132,7 @@ async def create_task_endpoint(
             detail=str(e)
         )
     
-    return TaskRead.model_validate(new_task)
+    return task_to_response(new_task)
 
 
 @router.patch("/{task_id}", response_model=TaskRead)
@@ -161,7 +171,8 @@ async def update_task_endpoint(
             snooze_until=task_update.snooze_until,
             assigned_to_user_id=task_update.assigned_to_user_id,
             contact_id=task_update.contact_id,
-            position=task_update.position
+            position=task_update.position,
+            tag_ids=task_update.tag_ids  # Optional tags (replaces existing)
         )
     except ValueError as e:
         raise HTTPException(
@@ -174,7 +185,7 @@ async def update_task_endpoint(
             detail=str(e)
         )
     
-    return TaskRead.model_validate(updated_task)
+    return task_to_response(updated_task)
 
 
 @router.get("/{task_id}", response_model=TaskRead)
@@ -203,25 +214,22 @@ async def get_task(
             detail=str(e)
         )
     
-    return TaskRead.model_validate(task)
+    return task_to_response(task)
 
 
-@router.delete("/{task_id}", response_model=TaskRead)
-async def delete_task(
+@router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_task_endpoint(
     task_id: str,
     current_user_id: uuid.UUID = Depends(get_current_user_id),
     session: AsyncSession = Depends(get_session)
 ):
     """
-    Soft delete a task (sets deleted_at timestamp).
-    
-    CPM Critique: As a CRM, SMEs will panic if they delete a task containing lead info.
-    Soft delete allows recovery and maintains data integrity.
+    Delete a task (hard delete - permanently removes from database).
     """
     task_uuid = uuid.UUID(task_id)
     
     try:
-        deleted_task = await soft_delete_task(
+        await delete_task(
             session=session,
             task_id=task_uuid,
             user_id=current_user_id
@@ -237,38 +245,7 @@ async def delete_task(
             detail=str(e)
         )
     
-    return TaskRead.model_validate(deleted_task)
-
-
-@router.post("/{task_id}/restore", response_model=TaskRead)
-async def restore_task_endpoint(
-    task_id: str,
-    current_user_id: uuid.UUID = Depends(get_current_user_id),
-    session: AsyncSession = Depends(get_session)
-):
-    """
-    Restore a soft-deleted task (clears deleted_at timestamp).
-    """
-    task_uuid = uuid.UUID(task_id)
-    
-    try:
-        restored_task = await restore_task(
-            session=session,
-            task_id=task_uuid,
-            user_id=current_user_id
-        )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(e)
-        )
-    except PermissionError as e:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=str(e)
-        )
-    
-    return TaskRead.model_validate(restored_task)
+    return None
 
 
 @router.post("/normalize-positions", status_code=status.HTTP_200_OK)

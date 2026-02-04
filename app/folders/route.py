@@ -19,7 +19,6 @@ router = APIRouter(prefix="/folders", tags=["folders"])
 
 @router.get("/", response_model=List[FolderRead])
 async def list_folders(
-    include_deleted: bool = Query(False, description="Include soft-deleted folders"),
     current_user_id: uuid.UUID = Depends(get_current_user_id),
     current_workspace_id: uuid.UUID = Depends(get_current_workspace_id),
     session: AsyncSession = Depends(get_session)
@@ -32,8 +31,7 @@ async def list_folders(
         folders = await get_workspace_folders(
             session=session,
             workspace_id=current_workspace_id,
-            user_id=current_user_id,
-            include_deleted=include_deleted
+            user_id=current_user_id
         )
     except PermissionError as e:
         raise HTTPException(
@@ -156,8 +154,8 @@ async def delete_folder_endpoint(
     session: AsyncSession = Depends(get_session)
 ):
     """
-    Delete folder (soft delete by default).
-    If cascade_delete_tasks=true, also soft-deletes all tasks in the folder.
+    Delete folder (hard delete - permanently removes from database).
+    If cascade_delete_tasks=true, also deletes all tasks in the folder.
     """
     try:
         folder_uuid = uuid.UUID(folder_id)
